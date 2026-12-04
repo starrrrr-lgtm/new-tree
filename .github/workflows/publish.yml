@@ -1,0 +1,72 @@
+name: 发布圣诞树
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - .github/workflows/publish.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+
+    steps:
+      - name: 读取源码和历史版本
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: 配置 Pages
+        uses: actions/configure-pages@v5
+
+      - name: 为每个版本生成独立页面
+        id: versions
+        shell: bash
+        run: |
+          mkdir -p _site/v
+          cp index.html _site/index.html
+
+          git log --first-parent --format=%H -- index.html |
+          while IFS= read -r commit; do
+            if ! git cat-file -e "$commit:index.html" 2>/dev/null; then
+              continue
+            fi
+            version="${commit:0:12}"
+            mkdir -p "_site/v/$version"
+            git show "$commit:index.html" > "_site/v/$version/index.html"
+          done
+
+          latest="$(git log -1 --first-parent --format=%H -- index.html)"
+          printf 'latest=%s\n' "${latest:0:12}" >> "$GITHUB_OUTPUT"
+
+      - name: 上传网页
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+      - name: 发布到 GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4
+
+      - name: 显示本次的分享链接
+        env:
+          PAGE_URL: ${{ steps.deploy.outputs.page_url }}
+          VERSION: ${{ steps.versions.outputs.latest }}
+        run: |
+          url="${PAGE_URL%/}/v/$VERSION/"
+          printf '## 本次圣诞树链接\n\n[打开这次的圣诞树](%s)\n\n%s\n' \
+            "$url" "$url" >> "$GITHUB_STEP_SUMMARY"
